@@ -1,78 +1,162 @@
+﻿"""
+Parser module for extracting tweet data from Twitter/X GraphQL API responses.
 """
-Parser module for parsing Twitter search results obtained through the web 
-interface.
-"""
-import bs4
+from datetime import datetime, timezone
 
-def has_class(class_name):
-    return lambda class_: class_ and class_name in class_.split()
 
-only_tweet_tags = bs4.SoupStrainer('div', class_=has_class('tweet'), **{'data-tweet-id': True})
+def _parse_datetime(date_str):
+    """Parse Twitter's datetime format to Unix timestamp."""
+    try:
+        dt = datetime.strptime(date_str, "%a %b %d %H:%M:%S +0000 %Y")
+        dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except (ValueError, TypeError):
+        return None
 
-def parse_tweet_tag(tag, expand_emojis=True):
-    tweet_id = tag['data-tweet-id']
-    permalink = tag['data-permalink-path']
-    screen_name = tag['data-screen-name']
-    name = tag['data-name']
-    user_id = tag['data-user-id']
-    
-    content_div = tag.find('div', class_=has_class('content'))
-    tweet_body_tag = content_div.find('p', class_=has_class('tweet-text'))
-    
-    if tweet_body_tag is None:
-        # Might be a censored tweet, skip
-        return
-    
-    if expand_emojis:
-        for emoji_tag in tweet_body_tag.find_all(class_='Emoji'):
-            emoji_tag.insert(0, emoji_tag['alt'])
 
-    
-    lang = tweet_body_tag['lang']
-    tweet_text = tweet_body_tag.text
-    
-    urls = [
-        a['data-expanded-url']
-        for a in tweet_body_tag.find_all('a', class_=has_class('twitter-timeline-link'))
-        if 'data-expanded-url' in a.attrs
-    ]
-    
-    mentions = [
-        a.text
-        for a in tweet_body_tag.find_all('a', class_=has_class('twitter-atreply'))
-    ]
-    
-    timestamp = int(content_div.find(**{'data-time-ms':True})['data-time-ms'])/1000.
-    
-    footer_div = content_div.find('div', class_=has_class('stream-item-footer'))
-    def get_stats(stats_type):
-        span = footer_div.find('span', class_=has_class("ProfileTweet-action--%s" % stats_type))
-        spanspan = span.find('span', class_=has_class("ProfileTweet-actionCount"))
-        return int(spanspan['data-tweet-stat-count'])
-    
-    footer_div.find('span', class_="ProfileTweet-action--retweet")
-    retweet_count = get_stats('retweet')
-    favorite_count = get_stats('favorite')
-    
-    tweet = dict(tweet_id=tweet_id,
-                 permalink=permalink,
-                 screen_name=screen_name,
-                 name=name,
-                 user_id=user_id,
-                 lang=lang,
-                 tweet_text=tweet_text,
-                 urls=urls,
-                 mentions=mentions,
-                 retweet_count=retweet_count,
-                 favorite_count=favorite_count,
-                 timestamp=timestamp)
-    
+def _extract_tweet(tweet_result):
+    """Extract tweet data from a GraphQL tweet_results object."""
+    if not tweet_result:
+        return None
+
+    result = tweet_result.get("result", {})
+
+    # Handle tombstone tweets (deleted, suspended, etc.)
+    if result.get("__typename") == "TweetTombstone":
+        return None
+
+    # Handle tweets with visibility results
+    if result.get("__typename") == "TweetWithVisibilityResults":
+        result = result.get("tweet", {})
+
+    legacy = result.get("legacy", {})
+    if not legacy:
+        return None
+
+    # Extract user info
+    core = result.get("core", {})
+    user_results = core.get("user_results", {}).get("result", {})
+    user_legacy = user_results.get("legacy", {})
+
+    tweet_id = legacy.get("id_str", result.get("rest_id", ""))
+    screen_name = user_legacy.get("screen_name", "")
+    name = user_legacy.get("name", "")
+    user_id = user_results.get("rest_id", legacy.get("user_id_str", ""))
+
+    tweet_text = legacy.get("full_text", "")
+    lang = legacy.get("lang", "")
+
+    # Extract URLs
+    urls = []
+    entities = legacy.get("entities", {})
+    for url_entity in entities.get("urls", []):
+        expanded = url_entity.get("expanded_url", url_entity.get("url", ""))
+        if expanded:
+            urls.append(expanded)
+
+    # Extract mentions
+    mentions = []
+    for mention in entities.get("user_mentions", []):
+        mention_name = mention.get("screen_name", "")
+        if mention_name:
+            mentions.append("@" + mention_name)
+
+    # Stats
+    retweet_count = legacy.get("retweet_count", 0)
+    favorite_count = legacy.get("favorite_count", 0)
+    reply_count = legacy.get("reply_count", 0)
+    quote_count = legacy.get("quote_count", 0)
+
+    # Timestamp
+    timestamp = _parse_datetime(legacy.get("created_at"))
+
+    permalink = ""
+    if screen_name and tweet_id:
+        permalink = "/" + screen_name + "/status/" + tweet_id
+
+    tweet = {
+        "tweet_id": tweet_id,
+        "permalink": permalink,
+        "screen_name": screen_name,
+        "name": name,
+        "user_id": user_id,
+        "lang": lang,
+        "tweet_text": tweet_text,
+        "urls": urls,
+        "mentions": mentions,
+        "retweet_count": retweet_count,
+        "favorite_count": favorite_count,
+        "reply_count": reply_count,
+        "quote_count": quote_count,
+        "timestamp": timestamp,
+    }
+
     return tweet
-    
-def parse_search_results(html):
-    soup_tweets = bs4.BeautifulSoup(html, 'html.parser', parse_only=only_tweet_tags, from_encoding='utf-8')
-    for tag in soup_tweets:
-        tweet = parse_tweet_tag(tag)
-        if tweet is not None:
-            yield tweet
 
+
+def parse_tweet_results(data):
+    """Parse tweets and cursor from a SearchTimeline GraphQL response.
+
+    Returns:
+        tuple: (list of tweet dicts, next_cursor string or None)
+    """
+    tweets = []
+    next_cursor = None
+
+    try:
+        instructions = (
+            data.get("data", {})
+            .get("search_by_raw_query", {})
+            .get("search_timeline", {})
+            .get("timeline", {})
+            .get("instructions", [])
+        )
+    except (AttributeError, TypeError):
+        return tweets, next_cursor
+
+    for instruction in instructions:
+        inst_type = instruction.get("type", "")
+
+        if inst_type == "TimelineReplaceEntry":
+            entry = instruction.get("entry")
+            entries = [entry] if entry else []
+        else:
+            entries = instruction.get("entries", [])
+
+        for entry in entries:
+            entry_id = entry.get("entryId", "")
+            content = entry.get("content", {})
+
+            # Handle cursor entries
+            if entry_id.startswith("cursor-bottom-") or content.get("cursorType") == "Bottom":
+                next_cursor = content.get("value")
+                continue
+
+            if entry_id.startswith("cursor-top"):
+                continue
+
+            # Handle tweet entries
+            entry_type = content.get("entryType", content.get("__typename", ""))
+
+            if entry_type == "TimelineTimelineItem":
+                item_content = content.get("itemContent", {})
+                item_type = item_content.get("itemType", item_content.get("__typename", ""))
+                if item_type in ("TimelineTweet",):
+                    tweet_result = item_content.get("tweet_results", {})
+                    tweet = _extract_tweet(tweet_result)
+                    if tweet:
+                        tweets.append(tweet)
+
+            elif entry_type == "TimelineTimelineModule":
+                # Module entries (e.g., conversation threads)
+                items = content.get("items", [])
+                for item in items:
+                    item_content = item.get("item", {}).get("itemContent", {})
+                    item_type = item_content.get("itemType", item_content.get("__typename", ""))
+                    if item_type in ("TimelineTweet",):
+                        tweet_result = item_content.get("tweet_results", {})
+                        tweet = _extract_tweet(tweet_result)
+                        if tweet:
+                            tweets.append(tweet)
+
+    return tweets, next_cursor

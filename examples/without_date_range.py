@@ -1,25 +1,15 @@
-'''
-Example without date range.
-'''
-
-import time
+﻿import json
 import twitterwebsearch
 
-QUERY = 'president'
-CUTOFF = 500
+QUERY = '@shinnonoir'
+# To authenticate, provide your browser cookies:
+# COOKIES = 'ct0=YOUR_CT0_VALUE; auth_token=YOUR_AUTH_TOKEN'
+COOKIES = None
 
 def main():
-    start_time = time.time()
-    for i, tweet in enumerate(twitterwebsearch.search(QUERY)):
-        n = i+1
-        print '%s tweets crawled...\r' % n,
-        
-        if n >= CUTOFF:
-            break
-    
-    end_time = time.time()
-    
-    print '\nTook %s seconds' % (end_time - start_time) 
+    tweets = twitterwebsearch.search(QUERY, cookies=COOKIES)
+    tweets = list(tweets)
+    print(json.dumps(tweets, indent=2))
 
 if __name__ == '__main__':
     main()
