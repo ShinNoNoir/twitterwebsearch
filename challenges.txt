@@ -1,0 +1,5 @@
+
+I have been able to achieve authentication using both tweepy and the requests libraries the problem remains the same.
+The X developer platform requires me to pay for token in order to access data form the platform.
+
+In order to see the output for yourself you will need to create an X developer account and use all the five tokens required for authentication. (access, consumer, bearer)
