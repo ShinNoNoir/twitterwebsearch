@@ -1,21 +1,35 @@
 """
-Module for saving and loading Tweets.
+Modern Module for saving, loading, and streaming stored Tweet objects.
 """
 import json
-import twitterwebsearch.parser
+from twitterwebsearch.parser import parse_search_results
 
 def read_search_results(path):
-    with open(path, 'r') as fh:
-        for tweet in twitterwebsearch.parser.parse_search_results(fh.read()):
-            yield tweet
+    """
+    Reads a raw cached string or HTML file asset and routes it through
+    the parser generator stream to recreate matching structural dicts.
+    """
+    with open(path, 'r', encoding='utf-8') as fh:
+        raw_data = fh.read()
+        # Yield processed dictionaries sequentially matching original generator logic
+        yield from parse_search_results(raw_data)
 
 def save_tweets(tweets, path):
-    with open(path, 'w') as fh:
+    """
+    Saves an iterable collection of parsed tweet dictionaries
+    into a clean Line-delimited JSON format file.
+    """
+    with open(path, 'w', encoding='utf-8') as fh:
         for tweet in tweets:
-            print >>fh, json.dumps(tweet)
+            # Replaced Python 2 print redirect with standard write operations
+            fh.write(json.dumps(tweet) + '\n')
 
 def load_tweets(path):
-    with open(path, 'r') as fh:
+    """
+    Sequentially yields individual lines decoded back from
+    Line-delimited JSON archive text documents.
+    """
+    with open(path, 'r', encoding='utf-8') as fh:
         for line in fh:
-            yield json.loads(line)
-
+            if line.strip():  # Skips blank space padding safe margins
+                yield json.loads(line)

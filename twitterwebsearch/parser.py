@@ -1,78 +1,89 @@
 """
-Parser module for parsing Twitter search results obtained through the web 
-interface.
+Modern module for processing and extracting deep metadata from Tweepy Tweet objects.
+Replaces legacy BeautifulSoup HTML parsing logic completely.
 """
-import bs4
+import datetime
 
-def has_class(class_name):
-    return lambda class_: class_ and class_name in class_.split()
+def parse_tweepy_tweet(tweet, user_dict=None):
+    """
+    Extracts deep metadata fields matching the architecture of the legacy system,
+    pulling data directly from modern Tweepy object classes.
+    """
+    # 1. Base Core Elements
+    tweet_id = str(tweet.id)
+    tweet_text = tweet.text
 
-only_tweet_tags = bs4.SoupStrainer('div', class_=has_class('tweet'), **{'data-tweet-id': True})
+    # Language tracking (if requested in your expansions parameter)
+    lang = getattr(tweet, 'lang', 'und')
 
-def parse_tweet_tag(tag, expand_emojis=True):
-    tweet_id = tag['data-tweet-id']
-    permalink = tag['data-permalink-path']
-    screen_name = tag['data-screen-name']
-    name = tag['data-name']
-    user_id = tag['data-user-id']
-    
-    content_div = tag.find('div', class_=has_class('content'))
-    tweet_body_tag = content_div.find('p', class_=has_class('tweet-text'))
-    
-    if tweet_body_tag is None:
-        # Might be a censored tweet, skip
+    # 2. Extract Timestamp (Safely convert from datetime object to Epoch float)
+    timestamp = None
+    if tweet.created_at:
+        if isinstance(tweet.created_at, datetime.datetime):
+            timestamp = tweet.created_at.timestamp()
+
+    # 3. Pull Engagement Stats (Likes and Retweets)
+    public_metrics = getattr(tweet, 'public_metrics', {}) or {}
+    retweet_count = public_metrics.get('retweet_count', 0)
+    favorite_count = public_metrics.get('like_count', 0)
+
+    # 4. Extract Entities (URLs and Mentions)
+    entities = getattr(tweet, 'entities', {}) or {}
+
+    # Map out URLs
+    urls = []
+    if 'urls' in entities:
+        for url_obj in entities['urls']:
+            urls.append(url_obj.get('expanded_url', url_obj.get('url')))
+
+    # Map out Mentions (handles text string representation)
+    mentions = []
+    if 'mentions' in entities:
+        for mention_obj in entities['mentions']:
+            mentions.append(f"@{mention_obj.get('username')}")
+
+    # 5. Connect User Profile Attributes (Requires include_user_data expansion)
+    screen_name = ""
+    name = ""
+    user_id = str(tweet.author_id) if tweet.author_id else ""
+    permalink = f"https://x.com/i/web/status/{tweet_id}"
+
+    if user_dict and tweet.author_id in user_dict:
+        user_info = user_dict[tweet.author_id]
+        screen_name = user_info.username
+        name = user_info.name
+        permalink = f"https://x.com/{screen_name}/status/{tweet_id}"
+
+    # Build response packet structural dictionary matching original layouts
+    return dict(
+        tweet_id=tweet_id,
+        permalink=permalink,
+        screen_name=screen_name,
+        name=name,
+        user_id=user_id,
+        lang=lang,
+        tweet_text=tweet_text,
+        urls=urls,
+        mentions=mentions,
+        retweet_count=retweet_count,
+        favorite_count=favorite_count,
+        timestamp=timestamp
+    )
+
+def parse_search_results(response):
+    """
+    Generator wrapper accepting a modern Tweepy response payload.
+    Maps out users and builds a stream output loop matching legacy behavior.
+    """
+    if not response or not response.data:
         return
-    
-    if expand_emojis:
-        for emoji_tag in tweet_body_tag.find_all(class_='Emoji'):
-            emoji_tag.insert(0, emoji_tag['alt'])
 
-    
-    lang = tweet_body_tag['lang']
-    tweet_text = tweet_body_tag.text
-    
-    urls = [
-        a['data-expanded-url']
-        for a in tweet_body_tag.find_all('a', class_=has_class('twitter-timeline-link'))
-        if 'data-expanded-url' in a.attrs
-    ]
-    
-    mentions = [
-        a.text
-        for a in tweet_body_tag.find_all('a', class_=has_class('twitter-atreply'))
-    ]
-    
-    timestamp = int(content_div.find(**{'data-time-ms':True})['data-time-ms'])/1000.
-    
-    footer_div = content_div.find('div', class_=has_class('stream-item-footer'))
-    def get_stats(stats_type):
-        span = footer_div.find('span', class_=has_class("ProfileTweet-action--%s" % stats_type))
-        spanspan = span.find('span', class_=has_class("ProfileTweet-actionCount"))
-        return int(spanspan['data-tweet-stat-count'])
-    
-    footer_div.find('span', class_="ProfileTweet-action--retweet")
-    retweet_count = get_stats('retweet')
-    favorite_count = get_stats('favorite')
-    
-    tweet = dict(tweet_id=tweet_id,
-                 permalink=permalink,
-                 screen_name=screen_name,
-                 name=name,
-                 user_id=user_id,
-                 lang=lang,
-                 tweet_text=tweet_text,
-                 urls=urls,
-                 mentions=mentions,
-                 retweet_count=retweet_count,
-                 favorite_count=favorite_count,
-                 timestamp=timestamp)
-    
-    return tweet
-    
-def parse_search_results(html):
-    soup_tweets = bs4.BeautifulSoup(html, 'html.parser', parse_only=only_tweet_tags, from_encoding='utf-8')
-    for tag in soup_tweets:
-        tweet = parse_tweet_tag(tag)
-        if tweet is not None:
-            yield tweet
+    # Build a lookup map table linking user ids to their rich profile data
+    user_dict = {}
+    if response.includes and 'users' in response.includes:
+        user_dict = {user.id: user for user in response.includes['users']}
 
+    for tweet in response.data:
+        parsed = parse_tweepy_tweet(tweet, user_dict)
+        if parsed is not None:
+            yield parsed
