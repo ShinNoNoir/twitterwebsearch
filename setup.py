@@ -1,32 +1,40 @@
 #!/usr/bin/env python
-import os
 import sys
+from pathlib import Path
 
-if sys.version < '2.7':
-    print 'Python >= 2.7 required'
+if sys.version_info < (3, 9):
+    print('Python >= 3.9 required')
     sys.exit(1)
 
 from setuptools import setup
 
-long_description = '''
-A simple Python package for using Twitter search functionality
-that is only available through the Twitter web interface
-(such as searching for tweets older than a few weeks).'''.strip()
+here = Path(__file__).resolve().parent
+long_description = (
+    (here / 'README.md').read_text(encoding='utf-8')
+    if (here / 'README.md').exists() else ''
+)
+requirements = [
+    line.strip()
+    for line in (here / 'requirements.txt').read_text(encoding='utf-8').splitlines()
+    if line.strip() and not line.strip().startswith('#')
+]
 
 setup(
-    name = 'twitterwebsearch',
-    version='0.2.5',
-    author = 'Raynor Vliegendhart',
-    author_email = 'ShinNoNoir@gmail.com',
-    url = 'https://github.com/ShinNoNoir/twitterwebsearch',
-    
+    name='twitterwebsearch',
+    version='0.3.0',
+    author='Raynor Vliegendhart',
+    author_email='ShinNoNoir@gmail.com',
+    url='https://github.com/ShinNoNoir/twitterwebsearch',
+
     packages=['twitterwebsearch'],
-    
-    description = "Package for Twitter's web search",
-    long_description = long_description,
-    platforms = 'Any',
-    license = 'MIT (see: LICENSE.txt)',
-    keywords = 'Twitter, search',
-    
-    install_requires = open('requirements.txt').readlines(),
+
+    description="Package for Twitter's web search",
+    long_description=long_description,
+    long_description_content_type='text/markdown',
+    platforms='Any',
+    license='MIT (see: LICENSE.txt)',
+    keywords='Twitter, search',
+    python_requires='>=3.9',
+
+    install_requires=requirements,
 )

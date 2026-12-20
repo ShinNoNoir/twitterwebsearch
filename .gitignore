@@ -4,7 +4,12 @@
 
 # Ignore compiled Python files
 *.pyc
+__pycache__/
+
+# Ignore packaging artifacts
+*.egg-info/
+build/
+dist/
 
 # Ignore example output files
 /examples/example.ljson
-
